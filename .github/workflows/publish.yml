@@ -178,7 +178,8 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
       # Taskfile.yml is the one place tool versions are pinned.
       - name: Tool versions
-        run: echo "HELM_VERSION=$(sed -n 's/^  HELM_VERSION: //p' Taskfile.yml)" >> "$GITHUB_ENV"
+        run: |
+          echo "HELM_VERSION=$(sed -n 's/^  HELM_VERSION: //p' Taskfile.yml)" >> "$GITHUB_ENV"
       - uses: azure/setup-helm@v4
         with:
           version: ${{ env.HELM_VERSION }}
