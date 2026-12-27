@@ -1,3 +1,16 @@
+# [1.15.0](https://github.com/metapatrol/mcp-gateway/compare/v1.14.0...v1.15.0) (2026-12-27)
+
+
+### Bug Fixes
+
+* **deps:** update go dependencies to v0.37.3 ([9f80fbd](https://github.com/metapatrol/mcp-gateway/commit/9f80fbd32ef77cb59ba40dd97c404e2784ccf2bd))
+
+
+### Features
+
+* **discovery:** read a backend's catalog again when its listener reconnects ([501c137](https://github.com/metapatrol/mcp-gateway/commit/501c137d75b8174e41bd75dfc427e9499c816e33)), closes [#137](https://github.com/metapatrol/mcp-gateway/issues/137)
+* **gateway:** say on every tool call span who called and whether it failed ([9fe9753](https://github.com/metapatrol/mcp-gateway/commit/9fe9753093c4a2b2f7cfdb80e72f39cbbe3103d0)), closes [#136](https://github.com/metapatrol/mcp-gateway/issues/136) [#138](https://github.com/metapatrol/mcp-gateway/issues/138) [#143](https://github.com/metapatrol/mcp-gateway/issues/143)
+
 # [1.14.0](https://github.com/metapatrol/mcp-gateway/compare/v1.13.2...v1.14.0) (2026-11-23)
 
 
