@@ -17,6 +17,10 @@ import (
 
 // Options configures a Registry.
 type Options struct {
+	// listenStableAfter overrides how long a listener's new connection must
+	// last to count as a reconnect; for the tests.
+	listenStableAfter time.Duration
+
 	// Implementation is how this process introduces itself to backends.
 	Implementation *mcp.Implementation
 
@@ -104,7 +108,11 @@ func (r *Registry) ensure(name, endpoint string, transport mcpv1alpha1.BackendTr
 	if sameAddress && e.backend.auth.Fingerprint == built.Fingerprint {
 		return e.backend
 	}
-	b := newBackend(name, endpoint, transport, built, r.newClient(nil), r.listenClient(name), r.opts.HTTPClient, r.opts.ConnectTimeout)
+	listenClient, onChanged := r.listenClient(name)
+	b := newBackend(name, endpoint, transport, built, r.newClient(nil), r.opts.HTTPClient, r.opts.ConnectTimeout)
+	b.reconnected = onChanged
+	b.stableAfter = r.opts.listenStableAfter
+	b.startListening(listenClient)
 	b.progress = r.progress
 	switch {
 	case !ok:
@@ -139,14 +147,16 @@ func (r *Registry) newClient(onToolsChanged func()) *mcp.Client {
 	return mcp.NewClient(r.opts.Implementation, opts)
 }
 
-// listenClient builds the client a backend's listener connects with, or nil
-// when nobody wants to hear about changes.
-func (r *Registry) listenClient(name string) *mcp.Client {
+// listenClient builds the client a backend's listener connects with, and what
+// announces a change of the backend's tools; both nil when nobody wants to hear
+// about changes.
+func (r *Registry) listenClient(name string) (*mcp.Client, func()) {
 	if r.opts.OnToolsChanged == nil {
-		return nil
+		return nil, nil
 	}
-	onChanged := r.opts.OnToolsChanged
-	return r.newClient(func() { onChanged(name) })
+	notify := r.opts.OnToolsChanged
+	onChanged := func() { notify(name) }
+	return r.newClient(onChanged), onChanged
 }
 
 // Forget unregisters a backend and closes its session.

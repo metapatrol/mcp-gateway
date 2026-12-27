@@ -366,7 +366,12 @@ hang on a backend that accepts the request and never answers, and the SDK waits
 for that answer without a deadline; on its own connection, bounded by the
 connect timeout and retried with backoff, that costs neither a catalog read nor
 a tool call anything. The listener also notices a listen stream that ends —
-which the SDK does not report — and connects again.
+which the SDK does not report — and connects again. A new connection that
+holds for five seconds after one that worked counts as a change of tools: the
+backend has probably restarted, perhaps as a new version, and nobody was
+listening to hear it say so. The catalog is read again at once rather than at
+the next discovery interval. A backend that drops every stream at once never
+gets there, so it cannot turn the listener into a discovery loop.
 
 Credentials are added by a per-connection HTTP transport, which also carries the
 trace context on and turns a 401 or 403 into a transport error. The SDK ends a session on an HTTP error it cannot

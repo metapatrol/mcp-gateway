@@ -67,6 +67,14 @@ type Backend struct {
 	// progress routes the progress notifications of calls that asked for it.
 	progress *progressRoutes
 
+	// reconnected is called when the listener has connected again after a
+	// connection that worked ended, and the new one has lasted stableAfter
+	// (listenStableAfter by default): the backend may have restarted with
+	// other tools, and a restarted backend has nobody to tell it to. Both
+	// are set before the listener starts.
+	reconnected func()
+	stableAfter time.Duration
+
 	// stopListening ends the listener; nil when nobody listens.
 	stopListening context.CancelFunc
 	listening     chan struct{}
@@ -129,9 +137,8 @@ const (
 	callerSweepInterval = time.Minute
 )
 
-// newBackend builds a backend. client makes its requests; listenClient, when not
-// nil, is the client its listener connects with.
-func newBackend(name, endpoint string, transport mcpv1alpha1.BackendTransport, auth credentials.Auth, client, listenClient *mcp.Client, httpClient *http.Client, connectTimeout time.Duration) *Backend {
+// newBackend builds a backend. client makes its requests.
+func newBackend(name, endpoint string, transport mcpv1alpha1.BackendTransport, auth credentials.Auth, client *mcp.Client, httpClient *http.Client, connectTimeout time.Duration) *Backend {
 	b := &Backend{
 		name:       name,
 		endpoint:   endpoint,
@@ -144,16 +151,24 @@ func newBackend(name, endpoint string, transport mcpv1alpha1.BackendTransport, a
 	}
 	b.shared = b.newConn(auth.Credential)
 	b.shared.httpClient.Transport.(*authTransport).callers = auth.Passthrough()
-	if listenClient != nil {
-		ctx, cancel := context.WithCancel(context.Background())
-		b.stopListening = cancel
-		b.listening = make(chan struct{})
-		go func() {
-			defer close(b.listening)
-			b.listen(ctx, listenClient)
-		}()
-	}
 	return b
+}
+
+// startListening starts the listener with listenClient; nil starts nothing.
+func (b *Backend) startListening(listenClient *mcp.Client) {
+	if listenClient == nil {
+		return
+	}
+	if b.stableAfter <= 0 {
+		b.stableAfter = listenStableAfter
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	b.stopListening = cancel
+	b.listening = make(chan struct{})
+	go func() {
+		defer close(b.listening)
+		b.listen(ctx, listenClient)
+	}()
 }
 
 func (b *Backend) newConn(credential credentials.Credential) *conn {
@@ -191,6 +206,12 @@ const (
 	listenReconnectDelay = time.Second
 )
 
+// listenStableAfter is how long a listener's new connection must last before
+// it counts as a reconnect worth reading the catalog again for. A backend
+// that drops every stream at once never gets there, so it cannot turn the
+// listener into a discovery loop.
+const listenStableAfter = 5 * time.Second
+
 // listen keeps a connection open that hears the backend's change
 // notifications, until ctx ends.
 //
@@ -207,6 +228,7 @@ const (
 // nothing.
 func (b *Backend) listen(ctx context.Context, client *mcp.Client) {
 	retry := listenRetryMin
+	connectedBefore := false
 	for {
 		streamEnded := make(chan struct{})
 		var once sync.Once
@@ -223,6 +245,11 @@ func (b *Backend) listen(ctx context.Context, client *mcp.Client) {
 		wait := retry
 		if err == nil {
 			retry, wait = listenRetryMin, listenReconnectDelay
+			var announce *time.Timer
+			if connectedBefore && b.reconnected != nil {
+				announce = time.AfterFunc(b.stableAfter, b.reconnected)
+			}
+			connectedBefore = true
 			sessionEnded := make(chan struct{})
 			go func() {
 				_ = session.Wait()
@@ -232,6 +259,9 @@ func (b *Backend) listen(ctx context.Context, client *mcp.Client) {
 			case <-sessionEnded:
 			case <-streamEnded:
 			case <-ctx.Done():
+			}
+			if announce != nil {
+				announce.Stop()
 			}
 			_ = session.Close()
 			<-sessionEnded

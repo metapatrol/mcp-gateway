@@ -368,6 +368,49 @@ func TestRegistry_AnnouncementsSurviveABackendRestart(t *testing.T) {
 	}
 }
 
+// A backend that restarted has nobody to tell it to, and may come back with
+// other tools: once the listener's new connection holds, the registry
+// announces a change by itself.
+func TestRegistry_AReconnectAfterARestartIsAnnounced(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		backend *mcptest.Backend
+	}{
+		{"stateless", mcptest.NewStatelessBackend(t, "artifacts", "artifact_get")},
+		{"session-based", mcptest.NewBackend(t, "artifacts", "artifact_get")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			announced := make(chan string, 16)
+			r := newTestRegistry(t, Options{
+				OnToolsChanged:    func(server string) { announced <- server },
+				listenStableAfter: 200 * time.Millisecond,
+			})
+			r.Ensure("artifacts", tc.backend.URL, nil)
+			requireAnnounced(t, tc.backend, announced, "artifacts", "artifact_publish")
+			drain(announced)
+
+			tc.backend.Restart("artifact_get", "artifact_delete")
+			select {
+			case got := <-announced:
+				assert.Equal(t, "artifacts", got)
+			case <-time.After(10 * time.Second):
+				t.Fatal("the reconnect after the restart was not announced")
+			}
+		})
+	}
+}
+
+// drain empties ch of what is in it now, and of what arrives in a moment.
+func drain(ch chan string) {
+	for {
+		select {
+		case <-ch:
+		case <-time.After(300 * time.Millisecond):
+			return
+		}
+	}
+}
+
 func TestBackend_CloseStopsTheListener(t *testing.T) {
 	backend := mcptest.NewStatelessBackend(t, "artifacts", "artifact_get")
 	r := newTestRegistry(t, Options{OnToolsChanged: func(string) {}})
