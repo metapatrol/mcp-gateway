@@ -78,7 +78,7 @@ from Git gets ghcr.io unless it sets the repositories itself.
 the runner image lacks it.
 
 **Integration tests** download kube-apiserver and etcd through `setup-envtest`, at
-the versions the Makefile pins. A runner that cannot reach the download fails the
+the versions Taskfile.yml pins. A runner that cannot reach the download fails the
 `integration` job and nothing else.
 
 **The console's packages.** `@metapatrol/*` come from the forge's npm registry
@@ -128,6 +128,6 @@ problem.
 
 Locally:
 
-    make secret-scan           # the working tree, what ci.yml runs
-    make secret-scan-history   # the full history, for an audit
-    make lint test integration-test
+    task secret-scan           # the working tree, what ci.yml runs
+    task secret-scan-history   # the full history, for an audit
+    task lint test integration-test

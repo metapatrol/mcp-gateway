@@ -299,7 +299,7 @@ every backend's catalog. Grant them to the agents that may.
 ## Developing it
 
 ```bash
-make dev-stack
+task dev-stack
 ```
 
 runs the whole chain on one machine and keeps it running until Ctrl-C: a
@@ -324,16 +324,16 @@ http://localhost:4200/ and passes `/api` on to the dev stack. The UI needs
 Node ≥ 22.22.3, and its `@metapatrol/*` packages (the shell, components and
 styles every metapatrol console shares) come from the forge's npm registry:
 export a Forgejo token with `read:package` scope as `NPM_TOKEN` before
-`make ui-install` (`web/ui/.npmrc`), and point `NODE_EXTRA_CA_CERTS` at the
+`task ui-install` (`web/ui/.npmrc`), and point `NODE_EXTRA_CA_CERTS` at the
 platform CA where the system does not trust it.
 
 | Command | Does |
 |---|---|
-| `make ui-build` | Generates the API client and builds the UI into `internal/ui/dist/ui`, which `mcp-gateway-ui` embeds |
-| `make ui-test` | The UI's unit tests (Vitest) |
-| `make ui-lint` | ESLint over the UI |
-| `make generate-api` | The Go side of the inspect API, from its spec |
-| `make lint-api` | Redocly over the spec |
+| `task ui-build` | Generates the API client and builds the UI into `internal/ui/dist/ui`, which `mcp-gateway-ui` embeds |
+| `task ui-test` | The UI's unit tests (Vitest) |
+| `task ui-lint` | ESLint over the UI |
+| `task generate-api` | The Go side of the inspect API, from its spec |
+| `task lint-api` | Redocly over the spec |
 
 The spec, [`api/openapi/inspect.yaml`](../api/openapi/inspect.yaml), is where a
 change to the API starts. The Go server interface and the UI's client are both

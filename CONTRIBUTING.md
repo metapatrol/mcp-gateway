@@ -22,8 +22,8 @@ removed.
 - Use [Conventional Commits](https://www.conventionalcommits.org/): `feat:` and
   `fix:` make a release, `chore:`, `ci:`, `docs:` and `build:` do not.
   Versions and the changelog are derived from them.
-- Run the checks before pushing: `make test lint`, `make integration-test`
-  (envtest), `make ui-test ui-lint` for the console, and `make generate
+- Run the checks before pushing: `task test lint`, `task integration-test`
+  (envtest), `task ui-test ui-lint` for the console, and `task generate
   generate-crds generate-api helm-docs` when you change the API, the inspect
   spec or a chart — CI fails when generated files are out of date.
 - Explain the why in the commit body when the diff does not.

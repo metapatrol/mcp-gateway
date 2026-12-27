@@ -42,15 +42,17 @@ jobs:
     runs-on: docker
     steps:
       - uses: https://data.forgejo.org/actions/checkout@v6
-      # The Makefile owns the version and the invocation, so `make secret-scan`
+      # Taskfile.yml owns the version and the invocation, so `task secret-scan`
       # runs exactly this. It scans the working tree, not the history:
-      # `make secret-scan-history` is the audit.
-      - name: Scan for committed credentials
+      # `task secret-scan-history` is the audit.
+      - name: Install task
         run: |
           M=""
           for t in curl tar; do command -v $t >/dev/null || M="$M $t"; done
           [ -z "$M" ] || (apt-get update -qq && apt-get install -y -qq $M)
-          make secret-scan
+          .forgejo/install-task.sh
+      - name: Scan for committed credentials
+        run: task secret-scan
 
   lint:
     runs-on: docker
@@ -60,11 +62,11 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: false
-      # The version comes from the Makefile so that `make lint` and this job
+      # The version comes from Taskfile.yml so that `task lint` and this job
       # cannot drift apart.
       - name: Install golangci-lint at the pinned version
         run: |
-          VERSION=$(grep '^GOLANGCI_LINT_VERSION' Makefile | cut -d= -f2 | tr -d ' ')
+          VERSION=$(sed -n 's/^  GOLANGCI_LINT_VERSION: //p' Taskfile.yml)
           echo "Installing golangci-lint $VERSION"
           curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/HEAD/install.sh \
             | sh -s -- -b "$(go env GOPATH)/bin" "$VERSION"
@@ -94,8 +96,8 @@ jobs:
       - run: go test -race -count=1 ./...
 
   # The controller and the gateway against a real API server with the generated
-  # CRDs installed. `make integration-test` fetches the API server and etcd
-  # through setup-envtest, at the versions the Makefile pins.
+  # CRDs installed. `task integration-test` fetches the API server and etcd
+  # through setup-envtest, at the versions Taskfile.yml pins.
   integration:
     needs: [secret-scan, lint]
     runs-on: docker
@@ -107,7 +109,11 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: false
-      - run: make integration-test
+      - name: Install task
+        run: |
+          command -v curl >/dev/null || (apt-get update -qq && apt-get install -y -qq curl)
+          .forgejo/install-task.sh
+      - run: task integration-test
 
   # The console's web UI: it is compiled into mcp-gateway-ui, so a UI that does
   # not lint, test or build is a binary that cannot be released. Its API client
@@ -137,10 +143,14 @@ jobs:
           [ -n "$PLATFORM_CA" ] || { echo "PLATFORM_CA is not set - relying on the system trust store"; exit 0; }
           printf '%s\n' "$PLATFORM_CA" > /tmp/platform_ca.pem
           echo "NODE_EXTRA_CA_CERTS=/tmp/platform_ca.pem" >> "$GITHUB_ENV"
-      - run: make ui-install
-      - run: make ui-lint
-      - run: make ui-test
-      - run: make ui-build
+      - name: Install task
+        run: |
+          command -v curl >/dev/null || (apt-get update -qq && apt-get install -y -qq curl)
+          .forgejo/install-task.sh
+      - run: task ui-install
+      - run: task ui-lint
+      - run: task ui-test
+      - run: task ui-build
 
   # The CRDs the chart installs are generated from the Go types. If they are
   # stale, the API the chart ships is not the one the code implements.
@@ -155,7 +165,7 @@ jobs:
           cache: false
       - name: Install controller-gen at the pinned version
         run: |
-          CONTROLLER_GEN_VERSION=$(grep '^CONTROLLER_GEN_VERSION' Makefile | cut -d= -f2 | tr -d ' ')
+          CONTROLLER_GEN_VERSION=$(sed -n 's/^  CONTROLLER_GEN_VERSION: //p' Taskfile.yml)
           echo "Installing controller-gen $CONTROLLER_GEN_VERSION"
           go install sigs.k8s.io/controller-tools/cmd/controller-gen@$CONTROLLER_GEN_VERSION
       - name: The CRDs must match the Go types
@@ -171,7 +181,7 @@ jobs:
               echo "ERROR: $name missing from charts/mcp-gateway/crds/"
               FAIL=1
             elif ! diff -q "$f" "$target" > /dev/null 2>&1; then
-              echo "ERROR: $name is out of date. Run: make generate-crds"
+              echo "ERROR: $name is out of date. Run: task generate-crds"
               diff "$f" "$target" || true
               FAIL=1
             else
@@ -184,7 +194,7 @@ jobs:
           export PATH="$PATH:$(go env GOPATH)/bin"
           controller-gen object paths="./..."
           if ! git diff --exit-code -- api/; then
-            echo "ERROR: zz_generated.deepcopy.go is out of date. Run: make generate"
+            echo "ERROR: zz_generated.deepcopy.go is out of date. Run: task generate"
             exit 1
           fi
           echo "deepcopy is up to date."
@@ -204,8 +214,8 @@ jobs:
       - name: Install helm and helm-docs
         run: |
           set -eu
-          go install helm.sh/helm/v3/cmd/helm@v3.16.3
-          go install github.com/norwoodj/helm-docs/cmd/helm-docs@v1.14.2
+          go install helm.sh/helm/v3/cmd/helm@$(sed -n 's/^  HELM_VERSION: //p' Taskfile.yml)
+          go install github.com/norwoodj/helm-docs/cmd/helm-docs@$(sed -n 's/^  HELM_DOCS_VERSION: //p' Taskfile.yml)
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
       # The mcp-gateway chart refuses to render without a way to verify tokens, so
       # it is linted with the values in ci/ — and once without, to prove it
@@ -237,7 +247,7 @@ jobs:
             cp "$chart/README.md" "/tmp/readme-$name-original.md"
             helm-docs --chart-search-root "$chart" --output-file README.md --log-level warning
             if ! diff -q "/tmp/readme-$name-original.md" "$chart/README.md" > /dev/null 2>&1; then
-              echo "ERROR: $chart/README.md is out of date. Run: make helm-docs"
+              echo "ERROR: $chart/README.md is out of date. Run: task helm-docs"
               diff "/tmp/readme-$name-original.md" "$chart/README.md" || true
               FAIL=1
             else

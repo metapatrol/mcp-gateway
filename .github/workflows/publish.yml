@@ -52,7 +52,6 @@ concurrency:
 env:
   GO_VERSION: "1.27"
   NODE_VERSION: "24"
-  HELM_VERSION: v3.16.3
 
 jobs:
   image:
@@ -177,6 +176,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
+      # Taskfile.yml is the one place tool versions are pinned.
+      - name: Tool versions
+        run: echo "HELM_VERSION=$(sed -n 's/^  HELM_VERSION: //p' Taskfile.yml)" >> "$GITHUB_ENV"
       - uses: azure/setup-helm@v4
         with:
           version: ${{ env.HELM_VERSION }}
@@ -215,12 +217,17 @@ jobs:
       # mcp-gateway-ui embeds the web UI, so it is built before the binaries.
       # The proxy is the binary people download — it runs on workstations as
       # well as in pods — so it alone is built for macOS too.
+      # Taskfile.yml pins task; the install script adds it to the path for the
+      # steps after this one.
+      - name: Install task
+        run: .forgejo/install-task.sh
+
       - name: Binaries
         env:
           CGO_ENABLED: "0"
           NPM_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          make ui-install ui-build
+          task ui-install ui-build
           mkdir -p dist
           for os in linux darwin; do
             for arch in amd64 arm64; do

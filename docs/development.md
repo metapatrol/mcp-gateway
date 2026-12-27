@@ -48,27 +48,33 @@ code, so the status a resource shows describes what the gateway enforces.
 
 ## Building and testing
 
+The tasks are in [`Taskfile.yml`](../Taskfile.yml), for
+[task](https://taskfile.dev); `task` alone lists them. `Taskfile.yml` also pins
+every tool version CI uses: `go install
+github.com/go-task/task/v3/cmd/task@<TASK_VERSION>` gets task, then
+`task install-tools` the rest.
+
 ```bash
-make generate               # deepcopy
-make generate-crds          # CRD manifests → charts/mcp-gateway/crds/
-make generate-api           # inspect API types and server interface ← api/openapi/inspect.yaml
-make build                  # compile everything
-make build-binaries         # bin/mcp-gateway{,-controller,-proxy,-ui}, the UI built first
-make test                   # unit tests, with real in-process MCP backends
-make integration-test       # controller + gateway against a real API server (envtest)
-make lint                   # golangci-lint
-make lint-api               # Redocly over the inspect API's spec
-make ui-build ui-test ui-lint   # the console's web UI (Node ≥ 22.22.3)
-make helm-lint              # lint both charts
-make helm-docs              # regenerate the chart READMEs
-make secret-scan            # gitleaks over the working tree
+task generate               # deepcopy
+task generate-crds          # CRD manifests → charts/mcp-gateway/crds/
+task generate-api           # inspect API types and server interface ← api/openapi/inspect.yaml
+task build                  # compile everything
+task build-binaries         # bin/mcp-gateway{,-controller,-proxy,-ui}, the UI built first
+task test                   # unit tests, with real in-process MCP backends
+task integration-test       # controller + gateway against a real API server (envtest)
+task lint                   # golangci-lint
+task lint-api               # Redocly over the inspect API's spec
+task ui-build ui-test ui-lint   # the console's web UI (Node ≥ 22.22.3)
+task helm-lint              # lint both charts
+task helm-docs              # regenerate the chart READMEs
+task secret-scan            # gitleaks over the working tree
 ```
 
 The tests talk real MCP: the backends in [`internal/mcptest`](../internal/mcptest)
 are the SDK's own server behind a local listener — session-based and MCP
 2026-07-28 — so notifications and reconnects are exercised as they happen in
 production. The integration tests download kube-apiserver and etcd through
-`setup-envtest` once, at the versions the Makefile pins, and send every
+`setup-envtest` once, at the versions Taskfile.yml pins, and send every
 resource in [`samples/`](../samples) to the API server as a dry run: samples
 are documentation people copy.
 
@@ -85,7 +91,7 @@ token with `read:packages` even for public packages. Point `web/ui/.npmrc` at
 it and drop the forge's tarball URLs and checksums of the `@metapatrol`
 entries from `package-lock.json` — the tarballs on GitHub are built there —
 the way the step *Point the console at GitHub Packages* in
-[`publish.yml`](../.github/workflows/publish.yml) does. Then `make ui-install`
+[`publish.yml`](../.github/workflows/publish.yml) does. Then `task ui-install`
 with the token as `NPM_TOKEN`. Keep both changes out of your commits.
 
 Everything but the console builds and tests without them.
@@ -93,7 +99,7 @@ Everything but the console builds and tests without them.
 ## Running it locally
 
 ```bash
-make dev-stack
+task dev-stack
 ```
 
 starts everything on this machine until Ctrl-C: an API server with the CRDs,
@@ -112,12 +118,12 @@ docker build --build-arg BINARY=mcp-gateway -t mcp-gateway:dev .
 
 ## Changing things
 
-- **The four kinds.** Change `api/v1alpha1`, then `make generate
+- **The four kinds.** Change `api/v1alpha1`, then `task generate
   generate-crds`, and describe the field in the inspect API's spec as well —
   a test fails when a field of the four kinds is missing from it.
 - **The inspect API** is written spec first: change
   [`api/openapi/inspect.yaml`](../api/openapi/inspect.yaml), then
-  `make generate-api`. A test fails while the generated Go code is stale, and
+  `task generate-api`. A test fails while the generated Go code is stale, and
   the UI generates its client from the spec on every build, so a change the UI
   does not follow fails its build.
 - **A new condition reason** goes into `api/v1alpha1` and into the

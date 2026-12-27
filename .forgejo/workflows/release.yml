@@ -220,7 +220,11 @@ jobs:
           echo "NODE_EXTRA_CA_CERTS=/tmp/platform_ca.pem" >> "$GITHUB_ENV"
       # mcp-gateway-ui embeds the web UI, so it is built before the binaries
       # are.
-      - run: make ui-install ui-build
+      - name: Install task
+        run: |
+          command -v curl >/dev/null || (apt-get update -qq && apt-get install -y -qq curl)
+          .forgejo/install-task.sh
+      - run: task ui-install ui-build
       # The proxy is the binary people download — it runs on workstations as
       # well as in pods. The others ship for completeness.
       - name: Build, upload and attach

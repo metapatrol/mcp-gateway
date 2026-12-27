@@ -1,0 +1,267 @@
+# mcp-gateway's build, test and release tasks, for go-task (https://taskfile.dev).
+# CI runs these tasks; `task` alone lists them.
+version: "3"
+
+vars:
+  # Tool versions, the single source for a local run and CI: the workflows
+  # read them from here, so the two cannot drift apart.
+  TASK_VERSION: v3.55.0
+  CONTROLLER_GEN_VERSION: v0.22.0
+  # A full release tag, not a minor: the install script the lint job uses
+  # fetches a GitHub release, and there is no release called v2.15.
+  GOLANGCI_LINT_VERSION: v2.15.0
+  GITLEAKS_VERSION: v8.30.1
+  HELM_VERSION: v3.16.3
+  HELM_DOCS_VERSION: v1.14.2
+  SETUP_ENVTEST_VERSION: v0.25.1
+  # Lints the OpenAPI spec; run through npx, so it needs Node but no install.
+  REDOCLY_CLI_VERSION: 2.54.2
+  # The Kubernetes version integration tests run their API server at.
+  ENVTEST_K8S_VERSION: 1.34.1
+
+  BINARIES: mcp-gateway-controller mcp-gateway mcp-gateway-proxy mcp-gateway-ui
+  CHARTS: charts/mcp-gateway charts/mcp-gateway-grafana-dashboard
+
+  # The console's web UI is an Angular application in web/ui. It builds into
+  # internal/ui/dist/ui, which mcp-gateway-ui embeds: `go build` compiles in
+  # whatever that directory holds, so a build without `task ui-build` produces
+  # a console that passes the API through and says it has no UI. The image and
+  # the release build it first. Its API client is generated from
+  # api/openapi/inspect.yaml on every build, lint and test.
+  UI_DIR: web/ui
+
+  VERSION:
+    sh: git describe --tags --always --dirty 2>/dev/null || echo dev
+  COMMIT:
+    sh: git rev-parse --short HEAD 2>/dev/null || echo unknown
+  BUILT_AT:
+    sh: date -u +%Y-%m-%dT%H:%M:%SZ
+  LDFLAGS: -s -w -X main.version={{.VERSION}} -X main.commit={{.COMMIT}} -X main.builtAt={{.BUILT_AT}}
+
+tasks:
+  default:
+    desc: list the tasks worth knowing about
+    silent: true
+    cmds:
+      - task --list
+
+  build:
+    desc: compile every package
+    cmds:
+      - go build ./...
+
+  test:
+    desc: run the unit tests
+    cmds:
+      - go test -v -count=1 ./...
+
+  # Where envtest's API server and etcd are, downloaded on first use.
+  envtest:
+    desc: print the path of envtest's binaries, downloading them on first use
+    silent: true
+    cmds:
+      - go run sigs.k8s.io/controller-runtime/tools/setup-envtest@{{.SETUP_ENVTEST_VERSION}} use {{.ENVTEST_K8S_VERSION}} -p path
+
+  # The controller and the gateway against a real API server with the CRDs
+  # installed: schema validation, status subresources and watches, which a
+  # fake client does not have.
+  integration-test:
+    desc: controller and gateway against a real API server (envtest)
+    cmds:
+      - KUBEBUILDER_ASSETS="$(task --silent envtest)" go test ./tests/integration/... -v -count=1 -timeout 5m
+
+  # Everything the console needs, on this machine, until Ctrl-C: an API server
+  # with the CRDs, MCP backends with example resources, the controller, the
+  # gateway with its inspect API, and mcp-gateway-ui at http://127.0.0.1:8480/.
+  dev-stack:
+    desc: the whole stack locally, console on http://127.0.0.1:8480/
+    deps: [ui-build]
+    cmds:
+      - DEVSTACK=1 KUBEBUILDER_ASSETS="$(task --silent envtest)" go test ./tests/integration/ -run TestDevStack -count=1 -v -timeout 0
+
+  lint:
+    desc: lint the Go code
+    cmds:
+      - golangci-lint run ./...
+
+  clean:
+    desc: remove build output
+    deps: [ui-clean]
+    cmds:
+      - rm -rf bin/
+
+  # ── Binaries ─────────────────────────────────────────────────────────────
+
+  # The console carries the web UI, so its binary is only complete with a UI
+  # build: build-mcp-gateway-ui builds the UI first.
+  build-*:
+    desc: "one binary for this platform, into bin/ (build-mcp-gateway, …)"
+    vars:
+      BIN: "{{index .MATCH 0}}"
+    env:
+      CGO_ENABLED: "0"
+    cmds:
+      - task: ui-build
+        if: '[ "{{.BIN}}" = mcp-gateway-ui ]'
+      - go build -ldflags="{{.LDFLAGS}}" -o bin/{{.BIN}} ./cmd/{{.BIN}}
+
+  build-binaries:
+    desc: every binary for this platform, into bin/
+    cmds:
+      - for: { var: BINARIES }
+        task: build-{{.ITEM}}
+
+  build-all:
+    desc: the binaries for linux amd64 and arm64, into bin/
+    deps: [ui-build]
+    env:
+      CGO_ENABLED: "0"
+    cmds:
+      - mkdir -p bin
+      - |
+        for bin in {{.BINARIES}}; do
+          for arch in amd64 arm64; do
+            echo "Building $bin linux/$arch..."
+            GOOS=linux GOARCH=$arch go build -ldflags="{{.LDFLAGS}}" -o bin/$bin-linux-$arch ./cmd/$bin || exit 1
+          done
+        done
+
+  # ── Generated code ───────────────────────────────────────────────────────
+
+  generate:
+    desc: regenerate the deepcopy methods
+    cmds:
+      - controller-gen object paths="./..."
+
+  # The spec is the source of truth; TestGeneratedCodeIsCurrent fails when the
+  # generated code does not match it. oapi-codegen is a tool in go.mod.
+  generate-api:
+    desc: regenerate the inspect API's types and server interface from its spec
+    dir: internal/inspect/api
+    cmds:
+      - go generate ./...
+
+  generate-crds:
+    desc: regenerate the CRD manifests into charts/mcp-gateway/crds/
+    cmds:
+      - mkdir -p charts/mcp-gateway/crds
+      - controller-gen crd:generateEmbeddedObjectMeta=true paths="./api/v1alpha1/..." output:crd:artifacts:config=charts/mcp-gateway/crds
+
+  lint-api:
+    desc: lint the inspect API's OpenAPI spec (Redocly, through npx)
+    cmds:
+      - npx -y @redocly/cli@{{.REDOCLY_CLI_VERSION}} lint api/openapi/inspect.yaml
+
+  install-tools:
+    desc: install task, controller-gen, golangci-lint, helm and helm-docs at the pinned versions
+    cmds:
+      - go install github.com/go-task/task/v3/cmd/task@{{.TASK_VERSION}}
+      - go install sigs.k8s.io/controller-tools/cmd/controller-gen@{{.CONTROLLER_GEN_VERSION}}
+      - go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@{{.GOLANGCI_LINT_VERSION}}
+      - go install helm.sh/helm/v3/cmd/helm@{{.HELM_VERSION}}
+      - go install github.com/norwoodj/helm-docs/cmd/helm-docs@{{.HELM_DOCS_VERSION}}
+
+  # ── Web console (Angular, web/ui) ────────────────────────────────────────
+  # Needs Node.js >= 22.22.3 and NPM_TOKEN for the @metapatrol packages (see
+  # web/ui/.npmrc).
+
+  ui-install:
+    desc: install the console's packages
+    dir: "{{.UI_DIR}}"
+    cmds:
+      - npm ci
+
+  # `npm ci` takes minutes and the build seconds, so it is skipped when
+  # node_modules is already there.
+  ui-deps:
+    internal: true
+    status:
+      - test -d {{.UI_DIR}}/node_modules
+    cmds:
+      - task: ui-install
+
+  ui-build:
+    desc: build the console into the binary's embedded files
+    deps: [ui-deps]
+    dir: "{{.UI_DIR}}"
+    cmds:
+      - npm run build
+
+  ui-test:
+    desc: test the console
+    deps: [ui-deps]
+    dir: "{{.UI_DIR}}"
+    cmds:
+      - npm test
+
+  ui-lint:
+    desc: lint the console
+    deps: [ui-deps]
+    dir: "{{.UI_DIR}}"
+    cmds:
+      - npm run lint
+
+  ui-clean:
+    desc: remove the console's build output
+    cmds:
+      - rm -rf internal/ui/dist/ui
+
+  # ── Helm charts ──────────────────────────────────────────────────────────
+
+  # The mcp-gateway chart refuses to render without token verification
+  # settings, so it is linted with the values CI uses.
+  helm-lint:
+    desc: lint both charts
+    cmds:
+      - helm lint charts/mcp-gateway -f charts/mcp-gateway/ci/default-values.yaml
+      - helm lint charts/mcp-gateway-grafana-dashboard
+
+  helm-docs:
+    desc: regenerate the chart READMEs from their values.yaml
+    cmds:
+      - for chart in {{.CHARTS}}; do helm-docs --chart-search-root $chart --output-file README.md --log-level warning || exit 1; done
+
+  helm-package:
+    desc: package both charts into bin/
+    cmds:
+      - mkdir -p bin
+      - for chart in {{.CHARTS}}; do helm package $chart --destination bin/ || exit 1; done
+
+  # ── Releases ─────────────────────────────────────────────────────────────
+
+  # Releases are automated: semantic-release decides the version on every
+  # push to main (see .forgejo/README.md); there is no release task.
+  changelog:
+    desc: regenerate CHANGELOG.md with git-cliff
+    cmds:
+      - git-cliff --config cliff.toml -o CHANGELOG.md
+
+  # ── Secret scanning ──────────────────────────────────────────────────────
+
+  # Downloaded rather than compiled: a static binary, and the release tarball
+  # is seconds where `go install` is a minute of dependencies.
+  gitleaks:
+    internal: true
+    status:
+      - test -x bin/gitleaks
+    cmds:
+      - mkdir -p bin
+      - curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/{{.GITLEAKS_VERSION}}/gitleaks_{{trimPrefix "v" .GITLEAKS_VERSION}}_linux_x64.tar.gz" | tar xz -C bin gitleaks
+      - chmod +x bin/gitleaks
+
+  # What CI runs. The working tree, so the result depends only on the commit
+  # under test and not on how much history the checkout happened to fetch.
+  secret-scan:
+    desc: scan the working tree for credentials (gitleaks)
+    deps: [gitleaks]
+    cmds:
+      - bin/gitleaks dir . --no-banner --redact
+
+  # Deliberately not in CI: a leak in an old commit would turn every run red
+  # until the history is rewritten, which is a decision to take once and not
+  # a gate on unrelated work.
+  secret-scan-history:
+    desc: scan the whole history for credentials
+    deps: [gitleaks]
+    cmds:
+      - bin/gitleaks git . --no-banner --redact

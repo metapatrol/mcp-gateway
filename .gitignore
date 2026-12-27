@@ -12,6 +12,6 @@ package-lock.json
 # ...but the console's lockfile is what `npm ci` installs from.
 !/web/ui/package-lock.json
 
-# The console's web UI build, which mcp-gateway-ui embeds (make ui-build).
+# The console's web UI build, which mcp-gateway-ui embeds (task ui-build).
 /internal/ui/dist/*
 !/internal/ui/dist/.gitkeep

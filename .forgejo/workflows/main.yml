@@ -70,12 +70,14 @@ jobs:
     runs-on: docker
     steps:
       - uses: https://data.forgejo.org/actions/checkout@v6
-      - name: Scan for committed credentials
+      - name: Install task
         run: |
           M=""
           for t in curl tar; do command -v $t >/dev/null || M="$M $t"; done
           [ -z "$M" ] || (apt-get update -qq && apt-get install -y -qq $M)
-          make secret-scan
+          .forgejo/install-task.sh
+      - name: Scan for committed credentials
+        run: task secret-scan
 
   lint:
     if: "${{ !startsWith(github.event.head_commit.message, 'chore: release v') }}"
@@ -88,7 +90,7 @@ jobs:
           cache: false
       - name: Install golangci-lint at the pinned version
         run: |
-          VERSION=$(grep '^GOLANGCI_LINT_VERSION' Makefile | cut -d= -f2 | tr -d ' ')
+          VERSION=$(sed -n 's/^  GOLANGCI_LINT_VERSION: //p' Taskfile.yml)
           echo "Installing golangci-lint $VERSION"
           curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/HEAD/install.sh \
             | sh -s -- -b "$(go env GOPATH)/bin" "$VERSION"
@@ -135,12 +137,16 @@ jobs:
           [ -n "$PLATFORM_CA" ] || { echo "PLATFORM_CA is not set - relying on the system trust store"; exit 0; }
           printf '%s\n' "$PLATFORM_CA" > /tmp/platform_ca.pem
           echo "NODE_EXTRA_CA_CERTS=/tmp/platform_ca.pem" >> "$GITHUB_ENV"
-      - run: make ui-install
-      - run: make ui-lint
-      - run: make ui-test
-      - run: make ui-build
+      - name: Install task
+        run: |
+          command -v curl >/dev/null || (apt-get update -qq && apt-get install -y -qq curl)
+          .forgejo/install-task.sh
+      - run: task ui-install
+      - run: task ui-lint
+      - run: task ui-test
+      - run: task ui-build
       - run: go test -race -count=1 ./...
-      - run: make integration-test
+      - run: task integration-test
 
   # One image per binary, from the same Dockerfile.
   image:

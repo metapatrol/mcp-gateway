@@ -446,7 +446,7 @@ The MCP listener never serves it: it shows every subject's grants and every
 backend's catalog, and agents must not read that.
 
 It is defined in [`api/openapi/inspect.yaml`](../api/openapi/inspect.yaml),
-and the spec comes first. `make generate-api` generates the types and the
+and the spec comes first. `task generate-api` generates the types and the
 server interface from it, and `internal/inspect` implements that interface, so
 a handler that strays from the spec does not compile. A test regenerates the
 code and fails when the committed file is stale; another fails when a field of
@@ -510,7 +510,7 @@ It has no sign-in of its own and keeps nothing. Who may open it is decided in
 front of it: a port-forward, or an ingress with an authenticating proxy.
 
 → **[Console](./console.md)** — enabling it, what it shows, its data flows,
-`make dev-stack`
+`task dev-stack`
 
 ## Network model
 
