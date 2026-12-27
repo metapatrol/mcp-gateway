@@ -98,6 +98,10 @@ gateway:
     # Claim the subject is read from; MCPGrant.spec.subject is matched
     # against it. A dotted path reads a nested claim.
     subjectClaim: sub
+    # Claims recorded on every tool call's trace span, as claim: attribute,
+    # e.g. ext.agent_id: gen_ai.agent.id. A dotted path reads a nested claim;
+    # a token without the claim gets no attribute.
+    spanClaims: {}
 
   # RFC 9728 protected resource metadata. With both set, a 401 tells an agent
   # where to obtain a token. resourceURL is the MCP endpoint as agents reach

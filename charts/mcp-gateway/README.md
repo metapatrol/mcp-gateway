@@ -62,6 +62,7 @@ Kubernetes-native access layer for MCP backends — one governed MCP endpoint, t
 | gateway.oauth.introspection.url | string | `""` |  |
 | gateway.oauth.issuer | string | `""` |  |
 | gateway.oauth.jwksURL | string | `""` |  |
+| gateway.oauth.spanClaims | object | `{}` |  |
 | gateway.oauth.subjectClaim | string | `"sub"` |  |
 | gateway.podAnnotations | object | `{}` |  |
 | gateway.podDisruptionBudget.enabled | bool | `true` |  |

@@ -81,6 +81,17 @@ func main() {
 	flag.StringVar(&introspectionSecretFile, "oauth-introspection-client-secret-file", "", "File holding the introspection client secret. MCP_GATEWAY_INTROSPECTION_CLIENT_SECRET is read when unset.")
 	flag.DurationVar(&authCfg.IntrospectionCacheTTL, "oauth-introspection-cache-ttl", 30*time.Second, "How long an introspection answer is reused; also the longest a revoked token keeps working.")
 	flag.StringVar(&authCfg.SubjectClaim, "oauth-subject-claim", "sub", "Claim the subject is read from. A dotted path reads a nested claim.")
+	flag.Func("oauth-span-claim", "A claim recorded on every tool call's span, as claim=attribute (e.g. ext.agent_id=gen_ai.agent.id). Repeatable; a dotted path reads a nested claim.", func(v string) error {
+		i := strings.LastIndex(v, "=")
+		if i <= 0 || i == len(v)-1 {
+			return fmt.Errorf("want claim=attribute, got %q", v)
+		}
+		if authCfg.SpanClaims == nil {
+			authCfg.SpanClaims = map[string]string{}
+		}
+		authCfg.SpanClaims[v[:i]] = v[i+1:]
+		return nil
+	})
 	flag.StringVar(&resourceURL, "resource-url", "", "The gateway's public MCP URL, published as RFC 9728 protected resource metadata.")
 	flag.StringVar(&authorizationServers, "authorization-servers", "", "Comma-separated issuer URLs published in the protected resource metadata.")
 	flag.StringVar(&scopesSupported, "scopes-supported", "", "Comma-separated scopes published in the protected resource metadata.")

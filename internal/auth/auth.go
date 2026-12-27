@@ -64,6 +64,13 @@ type Config struct {
 	// such as "ext.subject" reads a nested claim.
 	SubjectClaim string
 
+	// SpanClaims maps a claim to the span attribute it is recorded as on
+	// every tool call, e.g. "ext.agent_id" to "gen_ai.agent.id". Paths read
+	// nested claims as SubjectClaim does. Only string claims are recorded; a
+	// token without the claim gets no attribute. The values come from the
+	// verified token alone, never from anything else the caller sends.
+	SpanClaims map[string]string
+
 	// ClockSkew is tolerated on exp and nbf. Defaults to 30s.
 	ClockSkew time.Duration
 
@@ -196,6 +203,10 @@ func looksLikeJWT(token string) bool {
 	return len(parts) == 3 && parts[0] != "" && parts[1] != "" && parts[2] != ""
 }
 
+// SpanAttributesKey is the TokenInfo.Extra entry holding the attributes
+// SpanClaims selected, as a map[string]string from attribute to value.
+const SpanAttributesKey = "span_attributes"
+
 // tokenInfo builds the SDK's view of a verified token from its claims.
 //
 // UserID is the subject. The SDK binds a session to it, so a session opened
@@ -213,6 +224,17 @@ func tokenInfo(cfg Config, claims map[string]any, expiration time.Time) (*sdkaut
 	}
 	if clientID, ok := stringClaim(claims, "client_id"); ok {
 		info.Extra["client_id"] = clientID
+	}
+	if len(cfg.SpanClaims) > 0 {
+		attrs := map[string]string{}
+		for claim, attribute := range cfg.SpanClaims {
+			if v, ok := stringClaim(claims, claim); ok {
+				attrs[attribute] = v
+			}
+		}
+		if len(attrs) > 0 {
+			info.Extra[SpanAttributesKey] = attrs
+		}
 	}
 	return info, nil
 }

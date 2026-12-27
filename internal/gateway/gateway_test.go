@@ -23,6 +23,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	mcpv1alpha1 "forgejo.metapatrol.local/platform/mcp-gateway/api/v1alpha1"
+	"forgejo.metapatrol.local/platform/mcp-gateway/internal/auth"
 	"forgejo.metapatrol.local/platform/mcp-gateway/internal/discovery"
 	"forgejo.metapatrol.local/platform/mcp-gateway/internal/mcptest"
 	"forgejo.metapatrol.local/platform/mcp-gateway/internal/metrics"
@@ -42,7 +43,20 @@ func fakeVerifier(_ context.Context, token string, _ *http.Request) (*sdkauth.To
 	if !ok {
 		return nil, sdkauth.ErrInvalidToken
 	}
-	return &sdkauth.TokenInfo{UserID: subject, Expiration: time.Now().Add(time.Hour)}, nil
+	info := &sdkauth.TokenInfo{UserID: subject, Expiration: time.Now().Add(time.Hour), Extra: map[string]any{}}
+	if extra, ok := tokenExtras[token]; ok {
+		info.Extra = extra
+	}
+	return info, nil
+}
+
+// tokenExtras are the Extra entries internal/auth fills from a token's claims.
+var tokenExtras = map[string]map[string]any{
+	"token-coding-agent": {
+		"client_id":            "coding-agent-client",
+		auth.SpanAttributesKey: map[string]string{"gen_ai.agent.id": "agent-7"},
+	},
+	"token-nobody": {"client_id": "nobody-client"},
 }
 
 // env is a gateway in front of two backends, as docs/design.md draws it.

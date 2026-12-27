@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"net/http"
 	"sync"
 	"testing"
@@ -111,6 +112,9 @@ func TestTracing_ACallContinuesTheCallersTrace(t *testing.T) {
 	assert.Equal(t, trace.SpanKindServer, span.SpanKind())
 	attrs := attributes(span)
 	assert.Equal(t, "coding-agent", attrs["user.id"])
+	assert.Equal(t, "coding-agent-client", attrs["client.id"])
+	assert.Equal(t, "agent-7", attrs["gen_ai.agent.id"], "attributes from the token's claims")
+	assert.NotContains(t, attrs, attribute.Key("error.type"))
 	assert.Equal(t, "artifact", attrs["mcp.server"])
 	assert.Equal(t, "artifact_get", attrs["mcp.tool"])
 	assert.Equal(t, metrics.CallOK, attrs["mcp.outcome"])
@@ -137,7 +141,32 @@ func TestTracing_ARefusedCallIsTraced(t *testing.T) {
 	assert.False(t, spans[0].Parent().IsValid(), "a trace of its own")
 	attrs := attributes(spans[0])
 	assert.Equal(t, outcomeDenied, attrs["mcp.outcome"])
+	assert.Equal(t, outcomeDenied, attrs["error.type"])
+	assert.Equal(t, "nobody", attrs["user.id"], "who was refused")
+	assert.Equal(t, "nobody-client", attrs["client.id"])
+	assert.Equal(t, codes.Unset, spans[0].Status().Code, "a refusal is no failure")
 	assert.NotContains(t, attrs, attribute.Key("mcp.server"), "nothing about a tool the caller holds no grant on")
+}
+
+// A tool that reports an error failed: the span says so.
+func TestTracing_AToolErrorIsAnError(t *testing.T) {
+	recorder := recordSpans(t)
+	e := newEnv(t, Options{})
+	e.artifact.AddFailingTool("artifact_get")
+	_, _, err := e.registry.Discover(context.Background(), "artifact")
+	require.NoError(t, err)
+	e.gateway.Invalidate()
+
+	res, err := call(e.connect("token-coding-agent"), "artifact_get")
+	require.NoError(t, err)
+	require.True(t, res.IsError)
+
+	spans := endedNamed(recorder, "tools/call artifact_get")
+	require.Len(t, spans, 1)
+	attrs := attributes(spans[0])
+	assert.Equal(t, metrics.CallToolError, attrs["mcp.outcome"])
+	assert.Equal(t, metrics.CallToolError, attrs["error.type"])
+	assert.Equal(t, codes.Error, spans[0].Status().Code)
 }
 
 func TestTracing_ABackendFailureIsAnError(t *testing.T) {
@@ -158,6 +187,7 @@ func TestTracing_ABackendFailureIsAnError(t *testing.T) {
 	require.Len(t, spans, 1)
 	assert.Equal(t, codes.Error, spans[0].Status().Code)
 	assert.Equal(t, metrics.CallUnauthorized, attributes(spans[0])["mcp.outcome"])
+	assert.Equal(t, metrics.CallUnauthorized, attributes(spans[0])["error.type"])
 }
 
 func TestToolCallsAreCountedBySubject(t *testing.T) {

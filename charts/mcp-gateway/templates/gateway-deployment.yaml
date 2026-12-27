@@ -72,6 +72,9 @@ spec:
             - --oauth-introspection-client-id={{ . }}
             {{- end }}
             - --oauth-subject-claim={{ $oauth.subjectClaim }}
+            {{- range $claim, $attribute := $oauth.spanClaims }}
+            - --oauth-span-claim={{ $claim }}={{ $attribute }}
+            {{- end }}
             {{- with .Values.gateway.resourceURL }}
             - --resource-url={{ . }}
             {{- end }}

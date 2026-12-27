@@ -151,11 +151,28 @@ The span is named `tools/call <tool>`, its kind is server, and it carries:
 | `client.id` | The token's `client_id`, when it has one |
 | `mcp.server`, `mcp.tool` | The backend, and the tool's name there |
 | `mcp.outcome` | `ok`, `tool_error`, `backend_error`, `unauthorized` (as in the metrics), or `denied` |
+| `error.type` | The outcome, for every outcome but `ok` |
+| *configured* | Claims of the token, see below |
 
-A denied call has a span too. It carries the name the agent sent and nothing
-about the backend. `backend_error` and `unauthorized` mark the span as an
-error. Catalog discoveries are not traced, and arguments and results never go
-into a span.
+A denied call has a span too. It carries the name the agent sent and who sent
+it, and nothing about the backend. `tool_error`, `backend_error` and
+`unauthorized` mark the span as an error; `denied` does not: the caller was
+refused, nothing failed. Catalog discoveries are not traced, and arguments and
+results never go into a span.
+
+Claims of the verified token can go onto every span as attributes of their own
+— an agent's ID, a tenant — as `claim: attribute`:
+
+```yaml
+gateway:
+  oauth:
+    spanClaims:
+      ext.agent_id: gen_ai.agent.id
+```
+
+A dotted name reads a nested claim, as `subjectClaim` does. Only string claims
+are recorded; a token without the claim gets no attribute. The value comes from
+the verified token alone, never from a header the caller chose.
 
 ## When something is not Ready
 

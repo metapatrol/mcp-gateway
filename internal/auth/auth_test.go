@@ -237,6 +237,33 @@ func TestJWT_ClaimNamedByURLIsReadWhole(t *testing.T) {
 	assert.Equal(t, "coding-agent", info.UserID)
 }
 
+func TestJWT_SpanClaimsAreCarriedAsAttributes(t *testing.T) {
+	iss := newIssuer(t)
+	v := iss.verifier(t, func(c *Config) {
+		c.SpanClaims = map[string]string{
+			"ext.agent_id": "gen_ai.agent.id",
+			"tenant":       "tenant.id",
+			"ext.count":    "count",
+		}
+	})
+
+	info, err := v.Verify(context.Background(), iss.token(func(tok jwt.Token) {
+		_ = tok.Set("ext", map[string]any{"agent_id": "agent-7", "count": 3})
+	}), nil)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"gen_ai.agent.id": "agent-7"}, info.Extra[SpanAttributesKey],
+		"a missing claim and one that is no string are left out")
+}
+
+func TestJWT_NoSpanClaimsNoAttributes(t *testing.T) {
+	iss := newIssuer(t)
+	v := iss.verifier(t, nil)
+
+	info, err := v.Verify(context.Background(), iss.token(nil), nil)
+	require.NoError(t, err)
+	assert.NotContains(t, info.Extra, SpanAttributesKey)
+}
+
 func TestOpaqueTokenWithoutIntrospectionIsUnsupported(t *testing.T) {
 	iss := newIssuer(t)
 	v := iss.verifier(t, nil)

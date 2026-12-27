@@ -51,6 +51,7 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 
+	"forgejo.metapatrol.local/platform/mcp-gateway/internal/auth"
 	"forgejo.metapatrol.local/platform/mcp-gateway/internal/credentials"
 	"forgejo.metapatrol.local/platform/mcp-gateway/internal/discovery"
 	"forgejo.metapatrol.local/platform/mcp-gateway/internal/metrics"
@@ -263,7 +264,9 @@ func (g *Gateway) auditRefusals(subject string) mcp.Middleware {
 			if call, ok := req.(*mcp.CallToolRequest); ok && call.Params != nil && !g.registered(subject, call.Params.Name) {
 				g.log.Info("tool call denied", "subject", subject, "tool", call.Params.Name, "reason", "no grant")
 				metrics.RecordDenied(subject)
-				trace.SpanFromContext(ctx).SetAttributes(attribute.String("mcp.outcome", outcomeDenied))
+				span := trace.SpanFromContext(ctx)
+				span.SetAttributes(callerAttributes(tokenOf(call), subject)...)
+				span.SetAttributes(attribute.String("mcp.outcome", outcomeDenied), attribute.String("error.type", outcomeDenied))
 			}
 			return next(ctx, method, req)
 		}
@@ -558,12 +561,49 @@ func (g *Gateway) callTool(ctx context.Context, serverSubject string, req *mcp.C
 	t := &traced{span: trace.SpanFromContext(ctx)}
 	res, err := g.forward(ctx, serverSubject, req, t)
 	t.span.SetAttributes(attribute.String("mcp.outcome", t.outcome))
-	switch t.outcome {
-	case metrics.CallBackendError, metrics.CallUnauthorized:
-		t.span.SetStatus(codes.Error, t.outcome)
+	if t.outcome != metrics.CallOK {
 		t.span.SetAttributes(attribute.String("error.type", t.outcome))
 	}
+	// Error marks a failure of the tool or its backend. A call the gateway
+	// refused failed nothing: the caller was not allowed.
+	switch t.outcome {
+	case metrics.CallToolError, metrics.CallBackendError, metrics.CallUnauthorized:
+		t.span.SetStatus(codes.Error, t.outcome)
+	}
 	return res, err
+}
+
+// tokenOf is the verified token a request came with, or nil.
+func tokenOf(req *mcp.CallToolRequest) *sdkauth.TokenInfo {
+	if req.Extra == nil {
+		return nil
+	}
+	return req.Extra.TokenInfo
+}
+
+// callerAttributes say on a span who called: user.id, client.id when the
+// token names a client, and the attributes taken from its claims. subject
+// stands in for user.id when the token has none.
+func callerAttributes(info *sdkauth.TokenInfo, subject string) []attribute.KeyValue {
+	if info != nil && info.UserID != "" {
+		subject = info.UserID
+	}
+	var attrs []attribute.KeyValue
+	if subject != "" {
+		attrs = append(attrs, attribute.String("user.id", subject))
+	}
+	if info == nil {
+		return attrs
+	}
+	if clientID, ok := info.Extra["client_id"].(string); ok {
+		attrs = append(attrs, attribute.String("client.id", clientID))
+	}
+	if claims, ok := info.Extra[auth.SpanAttributesKey].(map[string]string); ok {
+		for name, value := range claims {
+			attrs = append(attrs, attribute.String(name, value))
+		}
+	}
+	return attrs
 }
 
 // outcomeDenied is a call refused by the gateway itself. It is a span's
@@ -585,10 +625,8 @@ func (g *Gateway) forward(ctx context.Context, serverSubject string, req *mcp.Ca
 	// The subject is taken from the token on this very request, not from the
 	// server it arrived at: the server is picked by the same token, and this
 	// does not rely on that.
-	var info *sdkauth.TokenInfo
-	if req.Extra != nil {
-		info = req.Extra.TokenInfo
-	}
+	info := tokenOf(req)
+	t.span.SetAttributes(callerAttributes(info, serverSubject)...)
 	if info == nil || info.UserID == "" || info.UserID != serverSubject {
 		g.log.Info("tool call denied", "subject", serverSubject, "tool", name, "reason", "subject mismatch")
 		metrics.RecordDenied(serverSubject)
@@ -596,11 +634,9 @@ func (g *Gateway) forward(ctx context.Context, serverSubject string, req *mcp.Ca
 		return nil, errUnknownTool(name)
 	}
 	subject := info.UserID
-	t.span.SetAttributes(attribute.String("user.id", subject))
 	audit := g.log.WithValues("subject", subject, "tool", name)
 	if clientID, ok := info.Extra["client_id"].(string); ok {
 		audit = audit.WithValues("clientID", clientID)
-		t.span.SetAttributes(attribute.String("client.id", clientID))
 	}
 
 	ref, ok := g.policy.Load().Authorize(subject, name, g.catalogs)
